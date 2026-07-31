@@ -1,0 +1,666 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Image Canvas - Sync Update</title>
+<style>
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  :root {
+    --bg: #111318;
+    --surface: #1a1d24;
+    --panel: #1f2229;
+    --border: #2e3240;
+    --accent: #6c8fff;
+    --accent2: #a78bfa;
+    --text: #e8eaf0;
+    --muted: #6b7080;
+    --danger: #f87171;
+    --handle: #6c8fff;
+  }
+
+  body {
+    font-family: 'Inter', system-ui, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  /* ── TOOLBAR ── */
+  #toolbar {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 16px;
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    flex-shrink: 0;
+    flex-wrap: wrap;
+  }
+
+  #toolbar h1 {
+    font-size: 14px;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--accent);
+    margin-right: 6px;
+  }
+
+  .tb-sep { width: 1px; height: 24px; background: var(--border); margin: 0 4px; }
+
+  .tb-btn {
+    display: flex; align-items: center; gap: 6px;
+    padding: 6px 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    font-size: 12px;
+    font-weight: 500;
+    cursor: pointer;
+    transition: border-color .15s, background .15s;
+    white-space: nowrap;
+  }
+  .tb-btn:hover { border-color: var(--accent); background: #232736; }
+  .tb-btn.danger:hover { border-color: var(--danger); color: var(--danger); }
+  .tb-btn.primary { background: var(--accent); color: var(--bg); border-color: var(--accent); font-weight: 600; }
+  .tb-btn.primary:hover { background: #8aa6ff; border-color: #8aa6ff; }
+  .tb-btn svg { flex-shrink: 0; }
+
+  #count-badge { font-size: 11px; color: var(--muted); margin-left: auto; }
+
+  /* ── MAIN AREA ── */
+  #main { flex: 1; display: flex; overflow: hidden; }
+
+  /* ── CANVAS ── */
+  #canvas {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    background:
+      radial-gradient(circle at 20% 20%, rgba(108,143,255,.04) 0%, transparent 60%),
+      radial-gradient(circle at 80% 80%, rgba(167,139,250,.04) 0%, transparent 60%),
+      repeating-linear-gradient(0deg, transparent, transparent 39px, var(--border) 40px),
+      repeating-linear-gradient(90deg, transparent, transparent 39px, var(--border) 40px);
+    cursor: default;
+  }
+
+  #empty-hint {
+    position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 12px; pointer-events: none; color: var(--muted); font-size: 13px;
+  }
+  #empty-hint svg { opacity: .3; }
+  #empty-hint p { opacity: .5; }
+
+  /* ── IMAGE ITEMS ── */
+  .img-item { position: absolute; cursor: grab; user-select: none; touch-action: none; }
+  .img-item:active { cursor: grabbing; }
+  .img-item.selected { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .img-item img {
+    display: block; width: 100%; height: 100%; object-fit: fill; pointer-events: none; border-radius: 2px;
+    image-rendering: pixelated; 
+  }
+
+  /* ── RESIZE HANDLES ── */
+  .handle {
+    position: absolute; width: 10px; height: 10px; background: #fff;
+    border: 2px solid var(--handle); border-radius: 2px; z-index: 10; display: none;
+  }
+  .handle.nw { top: -5px;  left: -5px; cursor: nw-resize; }
+  .handle.ne { top: -5px;  right: -5px; cursor: ne-resize; }
+  .handle.sw { bottom: -5px; left: -5px; cursor: sw-resize; }
+  .handle.se { bottom: -5px; right: -5px; cursor: se-resize; }
+  .handle.n  { top: -5px; left: 50%; transform: translateX(-50%); cursor: n-resize; }
+  .handle.s  { bottom: -5px; left: 50%; transform: translateX(-50%); cursor: s-resize; }
+  .handle.w  { top: 50%; left: -5px; transform: translateY(-50%); cursor: w-resize; }
+  .handle.e  { top: 50%; right: -5px; transform: translateY(-50%); cursor: e-resize; }
+  .img-item.selected .handle { display: block; }
+
+  /* ── CONTEXT LABEL ── */
+  .img-label {
+    position: absolute; bottom: calc(100% + 6px); left: 0; font-size: 10px; color: var(--muted);
+    white-space: nowrap; pointer-events: none; display: none;
+  }
+  .img-item.selected .img-label { display: block; }
+
+  /* ── SIDE PANEL ── */
+  #panel { width: 220px; flex-shrink: 0; background: var(--panel); border-left: 1px solid var(--border); display: flex; flex-direction: column; overflow-y: auto; }
+  .panel-section { padding: 14px; border-bottom: 1px solid var(--border); }
+  .panel-section h2 { font-size: 10px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); margin-bottom: 10px; }
+
+  .prop-row { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; gap: 8px; }
+  .prop-label { font-size: 11px; color: var(--muted); flex-shrink: 0; }
+  .prop-input { width: 80px; background: var(--surface); border: 1px solid var(--border); border-radius: 4px; color: var(--text); font-size: 12px; padding: 4px 6px; text-align: right; }
+  .prop-input:focus { outline: none; border-color: var(--accent); }
+
+  .lock-row { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+  .lock-row label { font-size: 11px; color: var(--muted); cursor: pointer; }
+  input[type="checkbox"] { accent-color: var(--accent); cursor: pointer; }
+
+  #no-selection { font-size: 11px; color: var(--muted); text-align: center; padding: 20px 14px; }
+
+  /* Layer list */
+  #layer-list { padding: 10px; display: flex; flex-direction: column; gap: 4px; }
+  .layer-item { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 5px; font-size: 11px; cursor: pointer; transition: background .12s; border: 1px solid transparent; }
+  .layer-item:hover { background: var(--surface); }
+  .layer-item.active { background: var(--surface); border-color: var(--accent); color: var(--accent); }
+  .layer-thumb { width: 28px; height: 28px; object-fit: cover; border-radius: 3px; flex-shrink: 0; background: var(--border); }
+  .layer-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .layer-del { color: var(--muted); cursor: pointer; padding: 2px; border-radius: 3px; line-height: 1; font-size: 13px; }
+  .layer-del:hover { color: var(--danger); background: rgba(248,113,113,.1); }
+</style>
+</head>
+<body>
+
+<div id="toolbar">
+  <h1>Image Canvas</h1>
+  <div class="tb-sep"></div>
+
+  <label class="tb-btn" id="import-btn" title="Import images">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+      <path d="M2 11v2a1 1 0 001 1h10a1 1 0 001-1v-2M8 2v8M5 7l3 3 3-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    Import Images
+    <input type="file" id="file-input" accept="image/*" multiple style="display:none">
+  </label>
+
+  <div class="tb-sep"></div>
+
+  <button class="tb-btn" id="bring-front-btn" title="Bring to front">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+      <rect x="5" y="5" width="8" height="8" rx="1" stroke="currentColor" stroke-width="1.4"/>
+      <rect x="2" y="2" width="8" height="8" rx="1" fill="var(--bg)" stroke="currentColor" stroke-width="1.4"/>
+      <path d="M6 5V2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"/>
+    </svg>
+    Bring Front
+  </button>
+
+  <button class="tb-btn" id="send-back-btn" title="Send to back">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+      <rect x="2" y="2" width="8" height="8" rx="1" stroke="currentColor" stroke-width="1.4"/>
+      <rect x="5" y="5" width="8" height="8" rx="1" fill="var(--bg)" stroke="currentColor" stroke-width="1.4"/>
+    </svg>
+    Send Back
+  </button>
+
+  <button class="tb-btn danger" id="delete-btn" title="Delete selected">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+      <path d="M3 4h10M6 4V2h4v2M5 4l.5 9h5l.5-9" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    Delete
+  </button>
+
+  <button class="tb-btn danger" id="clear-btn" title="Clear all">Clear All</button>
+
+  <div class="tb-sep"></div>
+
+  <button class="tb-btn primary" id="export-btn" title="Export composite image">
+    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+      <path d="M2 5a2 2 0 012-2h4l4 4v6a2 2 0 01-2 2H4a2 2 0 01-2-2V5z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M8 3v4h4M8 11V8m-2 2l2 2 2-2" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </svg>
+    Export Canvas
+  </button>
+
+  <span id="count-badge">0 images</span>
+</div>
+
+<div id="main">
+  <div id="canvas">
+    <div id="empty-hint">
+      <svg width="48" height="48" viewBox="0 0 48 48" fill="none">
+        <rect x="6" y="10" width="36" height="28" rx="3" stroke="currentColor" stroke-width="2"/>
+        <circle cx="17" cy="20" r="4" stroke="currentColor" stroke-width="2"/>
+        <path d="M6 30l10-8 8 7 6-5 12 9" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <p>Import images to get started</p>
+    </div>
+  </div>
+
+  <div id="panel">
+    <div class="panel-section" id="props-section">
+      <h2>Properties</h2>
+      <div id="no-selection">Select an image to edit its properties.</div>
+      <div id="props-form" style="display:none">
+        <div class="prop-row">
+          <span class="prop-label">X</span>
+          <input class="prop-input" id="prop-x" type="number" step="1">
+        </div>
+        <div class="prop-row">
+          <span class="prop-label">Y</span>
+          <input class="prop-input" id="prop-y" type="number" step="1">
+        </div>
+        <div class="prop-row">
+          <span class="prop-label">W</span>
+          <input class="prop-input" id="prop-w" type="number" min="10" step="1">
+        </div>
+        <div class="prop-row">
+          <span class="prop-label">H</span>
+          <input class="prop-input" id="prop-h" type="number" min="10" step="1">
+        </div>
+        <div class="lock-row">
+          <input type="checkbox" id="lock-ratio" checked>
+          <label for="lock-ratio">Lock aspect ratio</label>
+        </div>
+        <div class="prop-row">
+          <span class="prop-label">Opacity</span>
+          <input class="prop-input" id="prop-opacity" type="number" min="0" max="100" step="1">
+        </div>
+        
+        <div class="lock-row" style="margin-top: 15px; border-top: 1px solid var(--border); padding-top: 15px;">
+          <input type="checkbox" id="sync-all">
+          <label for="sync-all" style="color: var(--accent2); font-weight: bold; line-height: 1.3;">Make size and coordinates all equal</label>
+        </div>
+
+      </div>
+    </div>
+
+    <div class="panel-section">
+      <h2>Layers</h2>
+    </div>
+    <div id="layer-list"></div>
+  </div>
+</div>
+
+<script>
+  const canvas      = document.getElementById('canvas');
+  const fileInput   = document.getElementById('file-input');
+  const emptyHint   = document.getElementById('empty-hint');
+  const countBadge  = document.getElementById('count-badge');
+  const layerList   = document.getElementById('layer-list');
+  const propsForm   = document.getElementById('props-form');
+  const noSelection = document.getElementById('no-selection');
+  
+  const propX = document.getElementById('prop-x');
+  const propY = document.getElementById('prop-y');
+  const propW = document.getElementById('prop-w');
+  const propH = document.getElementById('prop-h');
+  const propOp = document.getElementById('prop-opacity');
+  const lockRatio = document.getElementById('lock-ratio');
+  const syncAllToggle = document.getElementById('sync-all'); // Sync Element
+
+  let items = [];       
+  let selected = null;
+  let zCounter = 1;
+
+  let dragging = null;
+  let dragOffX = 0, dragOffY = 0;
+  let resizing = null;
+
+  fileInput.addEventListener('change', e => {
+    [...e.target.files].forEach(file => {
+      const url = URL.createObjectURL(file);
+      addImage(url, file.name);
+    });
+    fileInput.value = '';
+  });
+
+  function addImage(src, name) {
+    const img = new Image();
+    img.src = src;
+    img.onload = () => {
+      const maxW = Math.min(320, canvas.clientWidth * 0.5);
+      const scale = Math.min(1, maxW / img.naturalWidth);
+      const w = Math.round(img.naturalWidth * scale);
+      const h = Math.round(img.naturalHeight * scale);
+      
+      // If sync is active and there's a selected item, match its exact coordinates and size
+      let targetX = selected && syncAllToggle.checked ? selected.x : Math.round((canvas.clientWidth  - w) / 2) + Math.round(Math.random() * 40 - 20);
+      let targetY = selected && syncAllToggle.checked ? selected.y : Math.round((canvas.clientHeight - h) / 2) + Math.round(Math.random() * 40 - 20);
+      let targetW = selected && syncAllToggle.checked ? selected.w : w;
+      let targetH = selected && syncAllToggle.checked ? selected.h : h;
+
+      const el = document.createElement('div');
+      el.className = 'img-item';
+      el.style.cssText = `left:${targetX}px;top:${targetY}px;width:${targetW}px;height:${targetH}px;z-index:${++zCounter}`;
+
+      const imgEl = document.createElement('img');
+      imgEl.src = src;
+      el.appendChild(imgEl);
+
+      const label = document.createElement('div');
+      label.className = 'img-label';
+      label.textContent = `${targetW} × ${targetH}`;
+      el.appendChild(label);
+
+      ['nw','n','ne','w','e','sw','s','se'].forEach(dir => {
+        const h = document.createElement('div');
+        h.className = `handle ${dir}`;
+        h.dataset.dir = dir;
+        el.appendChild(h);
+      });
+
+      const item = { el, img: imgEl, label, name: name || 'Image', x: targetX, y: targetY, w: targetW, h: targetH, ratio: targetW / targetH };
+      items.push(item);
+
+      el.addEventListener('pointerdown', onItemPointerDown);
+      canvas.appendChild(el);
+
+      select(item);
+      updateUI();
+      buildLayers();
+    };
+  }
+
+  function select(item) {
+    if (selected) selected.el.classList.remove('selected');
+    selected = item;
+    if (item) item.el.classList.add('selected');
+    refreshPanel();
+  }
+
+  // --- SYNC ALL LOGIC ---
+  function syncAllToSelected() {
+      if (!selected || !syncAllToggle.checked) return;
+      items.forEach(item => {
+          if (item !== selected) {
+              item.x = selected.x;
+              item.y = selected.y;
+              item.w = selected.w;
+              item.h = selected.h;
+              applyPos(item);
+              applySize(item);
+              item.label.textContent = `${item.w} × ${item.h}`;
+          }
+      });
+  }
+
+  // Trigger sync instantly when checkbox is ticked
+  syncAllToggle.addEventListener('change', () => {
+      if (syncAllToggle.checked && selected) {
+          syncAllToSelected();
+      }
+  });
+
+  function onItemPointerDown(e) {
+    if (e.target.classList.contains('handle')) {
+      const item = itemFromEl(e.currentTarget);
+      select(item);
+      resizing = {
+        item, dir: e.target.dataset.dir, startX: e.clientX, startY: e.clientY,
+        startW: item.w, startH: item.h, startLeft: item.x, startTop:  item.y,
+        originRight:  item.x + item.w, originBottom: item.y + item.h,
+      };
+      e.currentTarget.setPointerCapture(e.pointerId);
+      e.stopPropagation();
+      e.preventDefault();
+      return;
+    }
+
+    const item = itemFromEl(e.currentTarget);
+    select(item);
+    const cr = canvas.getBoundingClientRect();
+    dragging  = item;
+    dragOffX  = e.clientX - cr.left - item.x;
+    dragOffY  = e.clientY - cr.top  - item.y;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    e.preventDefault();
+  }
+
+  function itemFromEl(el) { return items.find(i => i.el === el); }
+
+  window.addEventListener('pointermove', e => {
+    const cr = canvas.getBoundingClientRect();
+
+    if (dragging) {
+      dragging.x = Math.round(e.clientX - cr.left - dragOffX);
+      dragging.y = Math.round(e.clientY - cr.top  - dragOffY);
+      applyPos(dragging);
+      
+      // Mirror drag to all if sync is on
+      if (syncAllToggle.checked) syncAllToSelected();
+      
+      refreshPanel();
+    }
+
+    if (resizing) {
+      const { item, dir, startX, startY, startW, startH, startLeft, startTop, originRight, originBottom } = resizing;
+      const dx = e.clientX - startX;
+      const dy = e.clientY - startY;
+      let newW = startW, newH = startH, newX = startLeft, newY = startTop;
+      const locked = lockRatio.checked;
+      const ratio  = item.ratio;
+
+      if (dir.includes('e')) newW = Math.max(30, startW + dx);
+      if (dir.includes('s')) newH = Math.max(30, startH + dy);
+      if (dir.includes('w')) { newW = Math.max(30, startW - dx); newX = originRight - newW; }
+      if (dir.includes('n')) { newH = Math.max(30, startH - dy); newY = originBottom - newH; }
+
+      if (locked) {
+        if (dir === 'n' || dir === 's') { newW = Math.round(newH * ratio); }
+        else if (dir === 'w' || dir === 'e') { newH = Math.round(newW / ratio); }
+        else {
+          const dw = newW - startW, dh = newH - startH;
+          if (Math.abs(dw) > Math.abs(dh)) newH = Math.round(newW / ratio);
+          else newW = Math.round(newH * ratio);
+          if (dir.includes('n')) newY = originBottom - newH;
+          if (dir.includes('w')) newX = originRight  - newW;
+        }
+      }
+
+      item.x = newX; item.y = newY;
+      item.w = newW; item.h = newH;
+      applyPos(item);
+      applySize(item);
+      item.label.textContent = `${newW} × ${newH}`;
+
+      // Mirror resize to all if sync is on
+      if (syncAllToggle.checked) syncAllToSelected();
+
+      refreshPanel();
+    }
+  });
+
+  window.addEventListener('pointerup', () => {
+    if (dragging) { dragging = null; buildLayers(); }
+    if (resizing) { resizing = null; buildLayers(); }
+  });
+
+  canvas.addEventListener('pointerdown', e => {
+    if (e.target === canvas || e.target === emptyHint) select(null);
+  });
+
+  function applyPos(item) {
+    item.el.style.left = item.x + 'px';
+    item.el.style.top  = item.y + 'px';
+  }
+  
+  function applySize(item) {
+    item.el.style.width  = item.w + 'px';
+    item.el.style.height = item.h + 'px';
+  }
+
+  function refreshPanel() {
+    if (!selected) {
+      noSelection.style.display = '';
+      propsForm.style.display = 'none';
+      return;
+    }
+    noSelection.style.display = 'none';
+    propsForm.style.display = '';
+    propX.value  = selected.x;
+    propY.value  = selected.y;
+    propW.value  = selected.w;
+    propH.value  = selected.h;
+    propOp.value = Math.round((parseFloat(selected.el.style.opacity ?? 1) || 1) * 100);
+  }
+
+  // Value Listeners 
+  propX.addEventListener('input', () => { 
+      if (!selected) return; 
+      selected.x = +propX.value; applyPos(selected);
+      if (syncAllToggle.checked) syncAllToSelected();
+  });
+
+  propY.addEventListener('input', () => { 
+      if (!selected) return; 
+      selected.y = +propY.value; applyPos(selected);
+      if (syncAllToggle.checked) syncAllToSelected();
+  });
+
+  propW.addEventListener('input', () => {
+    if (!selected) return;
+    selected.w = Math.max(10, +propW.value);
+    if (lockRatio.checked) { 
+        selected.h = Math.round(selected.w / selected.ratio); 
+        propH.value = selected.h; 
+    }
+    applySize(selected);
+    selected.label.textContent = `${selected.w} × ${selected.h}`;
+    if (syncAllToggle.checked) syncAllToSelected();
+  });
+
+  propH.addEventListener('input', () => {
+    if (!selected) return;
+    selected.h = Math.max(10, +propH.value);
+    if (lockRatio.checked) { 
+        selected.w = Math.round(selected.h * selected.ratio); 
+        propW.value = selected.w; 
+    }
+    applySize(selected);
+    selected.label.textContent = `${selected.w} × ${selected.h}`;
+    if (syncAllToggle.checked) syncAllToSelected();
+  });
+
+  propOp.addEventListener('input', () => {
+    if (!selected) return;
+    const val = Math.min(100, Math.max(0, +propOp.value)) / 100;
+    
+    if (syncAllToggle.checked) {
+        items.forEach(item => { item.el.style.opacity = val; });
+    } else {
+        selected.el.style.opacity = val;
+    }
+  });
+
+  document.getElementById('bring-front-btn').addEventListener('click', () => {
+    if (selected) { selected.el.style.zIndex = ++zCounter; buildLayers(); }
+  });
+  
+  document.getElementById('send-back-btn').addEventListener('click', () => {
+    if (selected) { selected.el.style.zIndex = 1; buildLayers(); }
+  });
+  
+  document.getElementById('delete-btn').addEventListener('click', deleteSelected);
+  
+  document.getElementById('clear-btn').addEventListener('click', () => {
+    items.forEach(i => i.el.remove());
+    items = [];
+    selected = null;
+    updateUI();
+    buildLayers();
+    refreshPanel();
+  });
+
+  document.getElementById('export-btn').addEventListener('click', () => {
+    if (items.length === 0) return alert("No images to export!");
+
+    let minX = Infinity, minY = Infinity;
+    let maxX = -Infinity, maxY = -Infinity;
+
+    items.forEach(item => {
+      if (item.x < minX) minX = item.x;
+      if (item.y < minY) minY = item.y;
+      if (item.x + item.w > maxX) maxX = item.x + item.w;
+      if (item.y + item.h > maxY) maxY = item.y + item.h;
+    });
+
+    const exportCanvas = document.createElement('canvas');
+    exportCanvas.width = maxX - minX;
+    exportCanvas.height = maxY - minY;
+    const ctx = exportCanvas.getContext('2d');
+
+    const renderOrder = [...items].sort((a, b) => (+a.el.style.zIndex || 0) - (+b.el.style.zIndex || 0));
+
+    renderOrder.forEach(item => {
+      ctx.save();
+      const opacity = parseFloat(item.el.style.opacity);
+      ctx.globalAlpha = isNaN(opacity) ? 1.0 : opacity;
+      ctx.drawImage(item.img, item.x - minX, item.y - minY, item.w, item.h);
+      ctx.restore();
+    });
+
+    exportCanvas.toBlob((blob) => {
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.download = `canvas-export-${Date.now()}.png`;
+      link.href = url;
+      link.click();
+      URL.revokeObjectURL(url);
+    }, 'image/png');
+  });
+
+  function deleteSelected() {
+    if (!selected) return;
+    selected.el.remove();
+    items = items.filter(i => i !== selected);
+    selected = null;
+    updateUI();
+    buildLayers();
+    refreshPanel();
+  }
+
+  window.addEventListener('keydown', e => {
+    if ((e.key === 'Delete' || e.key === 'Backspace') && document.activeElement.tagName !== 'INPUT') {
+      deleteSelected();
+    }
+  });
+
+  function buildLayers() {
+    layerList.innerHTML = '';
+    const sorted = [...items].sort((a, b) => (+b.el.style.zIndex || 0) - (+a.el.style.zIndex || 0));
+    sorted.forEach(item => {
+      const row = document.createElement('div');
+      row.className = 'layer-item' + (item === selected ? ' active' : '');
+
+      const thumb = document.createElement('img');
+      thumb.className = 'layer-thumb';
+      thumb.src = item.img.src;
+
+      const name = document.createElement('span');
+      name.className = 'layer-name';
+      name.textContent = item.name;
+
+      const del = document.createElement('span');
+      del.className = 'layer-del';
+      del.title = 'Delete';
+      del.textContent = '×';
+      del.addEventListener('click', e => {
+        e.stopPropagation();
+        item.el.remove();
+        items = items.filter(i => i !== item);
+        if (selected === item) { selected = null; refreshPanel(); }
+        updateUI();
+        buildLayers();
+      });
+
+      row.addEventListener('click', () => { select(item); buildLayers(); });
+      row.appendChild(thumb);
+      row.appendChild(name);
+      row.appendChild(del);
+      layerList.appendChild(row);
+    });
+  }
+
+  canvas.addEventListener('dragover', e => e.preventDefault());
+  canvas.addEventListener('drop', e => {
+    e.preventDefault();
+    [...e.dataTransfer.files]
+      .filter(f => f.type.startsWith('image/'))
+      .forEach(f => addImage(URL.createObjectURL(f), f.name));
+  });
+
+  function updateUI() {
+    emptyHint.style.display = items.length ? 'none' : 'flex';
+    countBadge.textContent = `${items.length} image${items.length !== 1 ? 's' : ''}`;
+  }
+
+  updateUI();
+</script>
+</body>
+</html>
